@@ -99,9 +99,11 @@ class PlaybackService : MediaSessionService() {
         cancelGap()
         player.pause()
     }
-    private var retryCount = 0
-    private var retryPosition = 0L
-    private var retryShouldPlay = false
+    /** Where (and in which track) playback last failed, how often in a row, and the pending retry. */
+    private var errorMediaId: String? = null
+    private var errorSpotMs = -1L
+    private var errorsAtSpot = 0
+    private var retryRunnable: Runnable? = null
 
     // ---- life of the service without a screen ----
     /** True while the Listening tab is on screen and bound to this service. */
@@ -167,7 +169,6 @@ class PlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 handler.removeCallbacks(idleStop)
-                retryCount = 0
                 startTicker()
             } else if (player.playbackState == Player.STATE_READY) {
                 // Paused while the UI may be gone (focus loss, headset unplugged, sleep timer).
@@ -177,6 +178,14 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady) {
+                // Every pause is logged with its reason: a playback that "stops by itself" shows up here (focus loss,
+                // headset unplugged, remote/notification command, or this app's own pause such as a timer).
+                PlaybackLog.write(
+                    this@PlaybackService,
+                    "pause reason=${reasonName(reason)} pos=${player.currentPosition} dur=${player.duration} state=${player.playbackState}"
+                )
+            }
             if (playWhenReady) focus.request() else focus.abandon()
             if (gapPending && (playWhenReady ||
                     reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
@@ -204,6 +213,7 @@ class PlaybackService : MediaSessionService() {
                 store.saveState(oldUri, current)
             }
             cancelGap()
+            cancelRetry()
             loadTrack(mediaItem)
             val seekToSaved = reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK ||
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
@@ -213,6 +223,8 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_ENDED) {
                 val uri = currentUri ?: return
+                // An end well before the reported duration means the file's length was misjudged or its data stopped early.
+                PlaybackLog.write(this@PlaybackService, "ended pos=${player.currentPosition} dur=${player.duration} uri=$uri")
                 current.done = true
                 current.positionMs = 0L
                 store.saveState(uri, current)
@@ -220,18 +232,59 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            if (retryCount >= MAX_RETRIES) return
-            retryPosition = player.currentPosition.coerceAtLeast(0)
-            retryShouldPlay = player.playWhenReady
-            retryCount++
-            handler.postDelayed({
-                if (!player.isPlaying) {
+            val position = player.currentPosition.coerceAtLeast(0L)
+            val mediaId = player.currentMediaItem?.mediaId
+            PlaybackLog.write(
+                this@PlaybackService,
+                "error ${error.errorCodeName} pos=$position dur=${player.duration} uri=$mediaId cause=${error.cause}"
+            )
+            // A new place (or another track) starts counting again; failures at the same place are retried a few times,
+            // then the player jumps a little further each time to get past a damaged part of the file.
+            if (mediaId != errorMediaId || errorSpotMs < 0L || position < errorSpotMs - 1_000L || position > errorSpotMs + ERROR_SPOT_WINDOW_MS) {
+                errorMediaId = mediaId
+                errorSpotMs = position
+                errorsAtSpot = 0
+            }
+            errorsAtSpot++
+            if (errorsAtSpot > MAX_RETRIES) {
+                current.positionMs = errorSpotMs
+                currentUri?.let { store.saveState(it, current) }
+                android.widget.Toast.makeText(
+                    this@PlaybackService, "재생이 끊겼어요 (${error.errorCodeName}). 다시 재생해 주세요.", android.widget.Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+            val skipMs = if (errorsAtSpot > 2) (errorsAtSpot - 2) * 2_000L else 0L
+            val target = maxOf(position, errorSpotMs + skipMs)
+            val shouldPlay = player.playWhenReady
+            cancelRetry()
+            val retry = Runnable {
+                retryRunnable = null
+                // Only if nothing else happened meanwhile (another track, a new queue, the player already recovered).
+                if (player.playbackState == Player.STATE_IDLE && player.currentMediaItem?.mediaId == mediaId) {
                     player.prepare()
-                    player.seekTo(retryPosition)
-                    player.playWhenReady = retryShouldPlay
+                    player.seekTo(target)
+                    player.playWhenReady = shouldPlay
                 }
-            }, retryCount * 1_500L)
+            }
+            retryRunnable = retry
+            handler.postDelayed(retry, errorsAtSpot * 1_000L)
         }
+    }
+
+    private fun cancelRetry() {
+        retryRunnable?.let { handler.removeCallbacks(it) }
+        retryRunnable = null
+    }
+
+    private fun reasonName(reason: Int) = when (reason) {
+        Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST -> "user/app"
+        Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> "focus-loss"
+        Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY -> "becoming-noisy"
+        Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE -> "remote"
+        Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM -> "end-of-item"
+        Player.PLAY_WHEN_READY_CHANGE_REASON_SUPPRESSED_TOO_LONG -> "suppressed"
+        else -> "other($reason)"
     }
 
     override fun onCreate() {
@@ -257,7 +310,9 @@ class PlaybackService : MediaSessionService() {
                 // Pause when headphones are unplugged / Bluetooth disconnects instead of
                 // suddenly playing through the speaker.
                 setHandleAudioBecomingNoisy(true)
-                setWakeMode(C.WAKE_MODE_LOCAL)
+                // Network too: tracks opened from a cloud provider (Drive, OneDrive) stream over Wi-Fi, which the system
+                // would otherwise throttle in Doze with the screen off. For local files this only adds a Wi-Fi lock.
+                setWakeMode(C.WAKE_MODE_NETWORK)
                 playbackParameters = PlaybackParameters(prefs.getFloat("speed", 1.0f))
                 shuffleModeEnabled = prefs.getBoolean("shuffle", false)
             }
@@ -387,6 +442,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        if (::player.isInitialized) {
+            PlaybackLog.write(this, "service destroyed playWhenReady=${player.playWhenReady} pos=${player.currentPosition} state=${player.playbackState}")
+        }
         handler.removeCallbacksAndMessages(null)
         scope.cancel()
         focus.abandon()
@@ -1072,7 +1130,8 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val ACTION_LOCAL_BIND = "com.hdlee73.englishstudy.listening.action.LOCAL_BIND"
-        private const val MAX_RETRIES = 3
+        private const val MAX_RETRIES = 6
+        private const val ERROR_SPOT_WINDOW_MS = 15_000L
         private const val MIN_RANGE_MS = 200L
         private const val PREVIEW_BEFORE_B_MS = 1_500L
         private const val SAVE_INTERVAL_MS = 5_000L

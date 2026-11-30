@@ -248,6 +248,29 @@ class ListeningController(
         requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
+    /**
+     * Samsung's battery manager can stop a long lesson once the screen has been off for a while. Once, when playback is
+     * first started, offer the system screen that takes this app off the battery restrictions.
+     */
+    private fun askBatteryOptimizationOnce() {
+        if (prefs.getBoolean("asked_battery", false)) return
+        val power = ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return
+        if (power.isIgnoringBatteryOptimizations(ctx.packageName)) return
+        prefs.edit().putBoolean("asked_battery", true).apply()
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle("화면을 꺼도 끊기지 않게")
+            .setMessage("긴 오디오를 화면을 끄고 들으면 배터리 절약 기능이 재생을 멈추는 경우가 있어요. ‘허용’을 누르면 EngHub가 배터리 사용량 제한에서 빠져, 재생이 끊기지 않아요.")
+            .setPositiveButton("설정 열기") { _, _ ->
+                runCatching {
+                    ctx.startActivity(
+                        Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
+                    )
+                }
+            }
+            .setNegativeButton("나중에", null)
+            .show()
+    }
+
     private fun handleLaunchAction(source: Intent) {
         val svc = playbackService ?: return
         val action = source.action ?: return
@@ -433,7 +456,10 @@ class ListeningController(
     private fun configureTransport() {
         playButton.setOnClickListener {
             val svc = playbackService ?: return@setOnClickListener
-            if (svc.player.mediaItemCount == 0) toast("먼저 오디오 파일을 추가해 주세요.") else svc.togglePlay()
+            if (svc.player.mediaItemCount == 0) toast("먼저 오디오 파일을 추가해 주세요.") else {
+                svc.togglePlay()
+                askBatteryOptimizationOnce()
+            }
         }
         root.findViewById<ImageButton>(R.id.previousTrackButton).setOnClickListener {
             val player = playbackService?.player ?: return@setOnClickListener
