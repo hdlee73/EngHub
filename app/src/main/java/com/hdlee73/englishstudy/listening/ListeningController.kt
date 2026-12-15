@@ -39,6 +39,7 @@ import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -493,6 +494,33 @@ class ListeningController(
         })
     }
 
+    // Header-less/VBR MP3s leave the player's duration unknown; read it from the file's metadata (or estimate it
+    // from size and bitrate) once per track so the end time and seek bar still work.
+    private val fallbackDurations = HashMap<String, Long>()
+    private val fallbackPending = HashSet<String>()
+
+    private fun fallbackDuration(uri: String?): Long {
+        if (uri == null) return 0L
+        fallbackDurations[uri]?.let { return it }
+        if (!fallbackPending.add(uri)) return 0L
+        activity.lifecycleScope.launch(Dispatchers.IO) {
+            val ms = runCatching {
+                val r = android.media.MediaMetadataRetriever()
+                try {
+                    r.setDataSource(ctx, android.net.Uri.parse(uri))
+                    val d = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    if (d > 0) d else {
+                        val br = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull() ?: 0L
+                        val size = ctx.contentResolver.openAssetFileDescriptor(android.net.Uri.parse(uri), "r")?.use { it.length } ?: 0L
+                        if (br > 0 && size > 0) size * 8000L / br else 0L
+                    }
+                } finally { runCatching { r.release() } }
+            }.getOrDefault(0L)
+            withContext(Dispatchers.Main) { fallbackDurations[uri] = ms; fallbackPending.remove(uri) }
+        }
+        return 0L
+    }
+
     private fun showTimes(position: Long, duration: Long) {
         timeText.setIfChanged(formatTime(position))
         remainingText.setIfChanged("-" + formatTime((duration - position).coerceAtLeast(0L)))
@@ -848,7 +876,8 @@ class ListeningController(
             repeatButton.contentDescription = repeatLabel(svc)
         }
 
-        val duration = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L
+        val duration = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0L)
+            ?: fallbackDuration(player.currentMediaItem?.mediaId)
         val position = player.currentPosition.coerceAtLeast(0L)
         if (!dragging) {
             seekBar.max = duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
