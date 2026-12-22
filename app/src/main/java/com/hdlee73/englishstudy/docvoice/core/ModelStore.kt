@@ -37,7 +37,8 @@ enum class LiveLang(val key: String, val label: String, val archive: String, val
 /** Which Whisper the spoken parts (프리토킹·롤플레잉·따라읽기) recognize with. */
 enum class SpeakingModel(val key: String, val label: String, val hint: String) {
     BASE_EN("base.en", "빠름", "base.en · 약 160MB · 1~2초"),
-    SMALL_EN("small.en", "정확 (폴드8 권장)", "small.en · 약 370MB · 2~5초")
+    SMALL_EN("small.en", "정확 (폴드8 권장)", "small.en · 약 370MB · 2~5초"),
+    MEDIUM_EN("medium.en", "최고 정확 (느림)", "medium.en · 약 800MB · 6~15초")
 }
 
 class ModelException(message: String) : Exception(message)
@@ -138,6 +139,7 @@ class ModelStore(context: Context) {
     fun speakingFiles(m: SpeakingModel): WhisperFiles = when (m) {
         SpeakingModel.BASE_EN -> File(root, "whisper-speaking-base.en").let { d -> WhisperFiles(File(d, "encoder.onnx"), File(d, "decoder.onnx"), File(d, "tokens.txt")) }
         SpeakingModel.SMALL_EN -> whisper(WhisperSize.SMALL_EN) // shared with the DocVoice tab, so it is downloaded only once
+        SpeakingModel.MEDIUM_EN -> File(root, "whisper-speaking-medium.en").let { d -> WhisperFiles(File(d, "encoder.onnx"), File(d, "decoder.onnx"), File(d, "tokens.txt")) }
     }
 
     fun speakingReady(m: SpeakingModel) = speakingFiles(m).let { it.encoder.exists() && it.decoder.exists() && it.tokens.exists() }
@@ -162,9 +164,11 @@ class ModelStore(context: Context) {
             return
         }
         val f = speakingFiles(m)
-        val repo = "$HF/sherpa-onnx-whisper-base.en/resolve/main/base.en"
-        download("$repo-encoder.int8.onnx", f.encoder, isActive) { onProgress(it * 0.2f) }
-        download("$repo-decoder.int8.onnx", f.decoder, isActive) { onProgress(0.2f + it * 0.78f) }
+        val name = if (m == SpeakingModel.MEDIUM_EN) "medium.en" else "base.en"
+        val repo = "$HF/sherpa-onnx-whisper-$name/resolve/main/$name"
+        val split = if (m == SpeakingModel.MEDIUM_EN) 0.35f else 0.2f
+        download("$repo-encoder.int8.onnx", f.encoder, isActive) { onProgress(it * split) }
+        download("$repo-decoder.int8.onnx", f.decoder, isActive) { onProgress(split + it * (0.98f - split)) }
         download("$repo-tokens.txt", f.tokens, isActive) { onProgress(0.98f + it * 0.02f) }
     }
 

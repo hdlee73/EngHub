@@ -86,6 +86,7 @@ class LearningViewModel(application: Application) : AndroidViewModel(application
                 val now = SystemClock.elapsedRealtime()
                 val active = _state.value.phase in setOf(LessonPhase.SPEAKING, LessonPhase.LISTENING)
                 if (active) _state.update { it.copy(statistics = statsStore.add(seconds = ((now - last) / 1_000).coerceIn(0, 2))) }
+                if (active) com.hdlee73.englishstudy.study.DailyStudy.add(getApplication(), com.hdlee73.englishstudy.study.StudyArea.SPEAKING, ((now - last) / 1_000).coerceIn(0, 2))
                 last = now
                 if (++ticks % 5 == 0) statsStore.save()
             }
@@ -352,7 +353,6 @@ class LearningViewModel(application: Application) : AndroidViewModel(application
             .putString("order", settings.order.name)
             .putInt("repeat_count", settings.repeatCount)
             .putBoolean("auto_advance_sentence", settings.autoAdvanceSentence)
-            .putBoolean("mirror_audio", settings.mirrorAudio)
             .putInt("timeout", 20)
             .putInt("pass_score", settings.passScore)
             .putString("voice_accent", settings.voiceAccent.name)
@@ -687,7 +687,6 @@ class LearningViewModel(application: Application) : AndroidViewModel(application
         repeatCount = prefs.getInt("repeat_count", 1).coerceIn(1, 5),
         autoAdvanceSentence = prefs.getBoolean("auto_advance_sentence", false),
         timeoutSeconds = 20,
-        mirrorAudio = prefs.getBoolean("mirror_audio", false),
         passScore = prefs.getInt("pass_score", 65),
         outdoorAudio = prefs.getBoolean("outdoor_audio", false),
         phoneMic = prefs.getBoolean("phone_mic", false),

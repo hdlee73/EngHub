@@ -39,7 +39,6 @@ data class LearningSettings(
     val autoAdvanceSentence: Boolean = false,
     val timeoutSeconds: Int = 20,
     val passScore: Int = 78,
-    val mirrorAudio: Boolean = false,
     val outdoorAudio: Boolean = false,
     val phoneMic: Boolean = false,
     /** A connected Bluetooth headset is always the microphone (watches and speakers excluded). */

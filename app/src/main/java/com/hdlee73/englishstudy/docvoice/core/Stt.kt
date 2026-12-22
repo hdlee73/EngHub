@@ -44,6 +44,9 @@ object Stt {
     /** Audio added on each side of a detected speech piece before it is recognized (0.2 s at 16 kHz). */
     private const val PAD_SAMPLES = 3200
 
+    /** Number of speech pieces read with automatic language detection before the language is locked. */
+    private const val PROBE_SEGMENTS = 6
+
     /**
      * 화자 구분은 전체 음성을 FloatArray 하나로 복사한다(샘플당 4바이트). 앱의 largeHeap 플래그를 뺐으므로
      * 긴 녹음이 기본 힙을 넘길 수 있다. 복사본이 최대 힙의 절반 안에 들어갈 때만 화자 구분을 실행한다.
@@ -77,11 +80,34 @@ object Stt {
         if (opts.diarize) store.ensureDiar(isActive) { m, f -> onStage(m, f) }
 
         // 2) 받아쓰기
-        val recognizer = newRecognizer(store, opts, threads)
+        var recognizer = newRecognizer(store, opts, threads)
         val vad = newVad(store)
+        // Auto language detection runs per speech piece, so short English pieces were sometimes read as another language.
+        // Decide the language from the first pieces, then lock it for the rest of the file.
+        val needProbe = opts.language.isEmpty() && !opts.size.englishOnly
+        var probing = needProbe
+        val probe = ArrayList<IntArray>()   // from, to, reportStart, reportSamples
         val segments = ArrayList<Segment>()
         try {
             val total = pcm.size
+            fun finishProbe() {
+                probing = false
+                val hangul = segments.count { Segmenter.hasHangul(it.text) }
+                val lang = when {
+                    hangul == 0 -> "en"
+                    hangul == segments.size -> "ko"
+                    else -> ""
+                }
+                if (lang.isEmpty()) return
+                recognizer.release()
+                recognizer = newRecognizer(store, opts.copy(language = lang), threads)
+                // Read the probe pieces again with the chosen language.
+                segments.clear()
+                for (p in probe) {
+                    val padded = runCatching { pcm.toFloats(p[0], p[1]) }.getOrNull() ?: continue
+                    decodeSegment(recognizer, padded, p[0], reportStart = p[2], reportSamples = p[3])?.let { segments.add(it) }
+                }
+            }
             fun drain() {
                 while (!vad.empty()) {
                     val seg = vad.front()
@@ -91,7 +117,12 @@ object Stt {
                     val from = maxOf(0, seg.start - PAD_SAMPLES)
                     val to = minOf(total, seg.start + seg.samples.size + PAD_SAMPLES)
                     val padded = runCatching { pcm.toFloats(from, to) }.getOrDefault(seg.samples)
-                    decodeSegment(recognizer, padded, from, reportStart = seg.start, reportSamples = seg.samples.size)?.let { segments.add(it) }
+                    val decoded = decodeSegment(recognizer, padded, from, reportStart = seg.start, reportSamples = seg.samples.size)
+                    if (probing) {
+                        probe.add(intArrayOf(from, to, seg.start, seg.samples.size))
+                        if (decoded != null) segments.add(decoded)
+                        if (probe.size >= PROBE_SEGMENTS) finishProbe()
+                    } else decoded?.let { segments.add(it) }
                 }
             }
             val window = 1600
@@ -108,6 +139,7 @@ object Stt {
             }
             vad.flush()
             drain()
+            if (probing && probe.isNotEmpty()) finishProbe()
             onStage("받아쓰는 중", 1f)
         } finally {
             vad.release()

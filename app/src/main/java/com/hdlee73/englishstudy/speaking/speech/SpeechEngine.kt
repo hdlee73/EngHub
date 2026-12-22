@@ -49,7 +49,6 @@ class SpeechEngine(
 
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
-    var mirrorAudio: Boolean = false
     var outdoorAudio: Boolean = false
     private var recordingNoticeShown = false
     var phoneMic: Boolean = false
@@ -696,7 +695,6 @@ class SpeechEngine(
             AudioManager.STREAM_NOTIFICATION,
             AudioManager.STREAM_VOICE_CALL
         ).forEach { stream ->
-            if (mirrorAudio && stream in setOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_VOICE_CALL)) return@forEach
             if (stream !in streamsMutedForRecognition && !audioManager.isStreamMute(stream)) {
                 runCatching {
                     audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
