@@ -94,7 +94,7 @@ private val PRACTICE_TABS = listOf(AppTab.SPEAKING, AppTab.LISTENING, AppTab.REA
 
 /** The left menu (like the DailyHabit app): every tab, in two groups, with app info at the bottom. */
 @Composable
-private fun AppDrawer(tab: AppTab, updateAvailable: Boolean, onTab: (AppTab) -> Unit, onInfo: () -> Unit) {
+private fun AppDrawer(tab: AppTab, updateAvailable: Boolean, studiedToday: Boolean, onTab: (AppTab) -> Unit, onStudy: () -> Unit, onInfo: () -> Unit) {
     Column(
         Modifier.fillMaxHeight().width(296.dp)
             .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp))
@@ -110,6 +110,7 @@ private fun AppDrawer(tab: AppTab, updateAvailable: Boolean, onTab: (AppTab) -> 
             Text("연습", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
             PRACTICE_TABS.forEach { DrawerItem(it.label, it.icon, it == tab, null) { onTab(it) } }
             androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 10.dp, vertical = 12.dp), color = Color(0xFFE4E7EC))
+            DrawerItem("학습 체크", androidx.compose.material.icons.Icons.Outlined.CheckCircle, false, if (studiedToday) "오늘 ✓" else null, onStudy)
             DrawerItem("앱 정보", androidx.compose.material.icons.Icons.Outlined.Info, false, if (updateAvailable) "NEW" else null, onInfo)
             Spacer(Modifier.height(12.dp))
         }
@@ -166,6 +167,12 @@ fun AppRoot(tab: AppTab, onTab: (AppTab) -> Unit, onOpenUrl: (String) -> Unit, o
     var aboutOpen by remember { mutableStateOf(false) }
     var newer by remember { mutableStateOf(UpdateChecker.available(context)) }
     var updatePrompt by remember { mutableStateOf(false) }
+    var studyOpen by remember { mutableStateOf(false) }
+    // Refreshed whenever the menu opens or the check dialog closes.
+    val studiedToday = remember(drawer.currentValue, studyOpen) {
+        com.hdlee73.englishstudy.study.DailyStudy.flush(context)
+        com.hdlee73.englishstudy.study.DailyStudy.day(context, java.time.LocalDate.now()).checked
+    }
     // Every time the app is opened: look for a newer release, and keep asking until it is installed.
     LaunchedEffect(Unit) {
         newer = UpdateChecker.check(context)
@@ -178,8 +185,9 @@ fun AppRoot(tab: AppTab, onTab: (AppTab) -> Unit, onOpenUrl: (String) -> Unit, o
             scrimColor = Color.Black.copy(alpha = 0.32f),
             drawerContent = {
                 AppDrawer(
-                    tab, newer != null,
+                    tab, newer != null, studiedToday,
                     onTab = { next -> scope.launch { drawer.close() }; onTab(next) },
+                    onStudy = { scope.launch { drawer.close() }; studyOpen = true },
                     onInfo = { scope.launch { drawer.close() }; aboutOpen = true }
                 )
             }
@@ -192,6 +200,7 @@ fun AppRoot(tab: AppTab, onTab: (AppTab) -> Unit, onOpenUrl: (String) -> Unit, o
                 }
             }
         }
+        if (studyOpen) StudyCheckDialog(onDismiss = { studyOpen = false })
         if (aboutOpen) AboutDialog(onOpenUrl = onOpenUrl, onDismiss = { aboutOpen = false })
         val release = newer
         if (updatePrompt && release != null && !aboutOpen) {

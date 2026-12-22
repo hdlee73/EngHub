@@ -16,6 +16,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -190,6 +191,30 @@ class MainActivity : AppCompatActivity() {
                 hasOpenDialog = settingsOpen || datasetsOpen || learning.editingDataset != null
             }
 
+            // Speaking practice in progress (follow-along lesson or a role-play): the screen stays on, and the time counts for the daily check.
+            val speakingActive = tab == AppTab.SPEAKING && if (speakingMode == 1) roleplay.theme != null
+                else learning.phase in setOf(LessonPhase.SPEAKING, LessonPhase.LISTENING, LessonPhase.CORRECT, LessonPhase.RETRYING, LessonPhase.TIMED_OUT)
+            val readingActive = tab == AppTab.READING && reading.open != null
+            DisposableEffect(speakingActive) {
+                if (speakingActive) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                onDispose { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+            }
+            val studyArea = when {
+                speakingActive && speakingMode == 1 -> com.hdlee73.englishstudy.study.StudyArea.SPEAKING
+                readingActive -> com.hdlee73.englishstudy.study.StudyArea.READING
+                else -> null
+            }
+            LaunchedEffect(studyArea) {
+                // Follow-along time is counted by the learning screen's own timer; role-play and reading are counted here.
+                if (studyArea == null) return@LaunchedEffect
+                while (true) {
+                    kotlinx.coroutines.delay(1_000)
+                    if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                        com.hdlee73.englishstudy.study.DailyStudy.add(this@MainActivity, studyArea, 1)
+                    }
+                }
+            }
+
             val filePicker = rememberLauncherForActivityResult(com.hdlee73.englishstudy.ui.FilePick.Multiple()) { uris ->
                 learningVm.importDatasets(uris)
             }
@@ -230,7 +255,6 @@ class MainActivity : AppCompatActivity() {
             }
 
             LaunchedEffect(learning.phase, learning.position, learning.listenRequestId, learning.promptRequestId) {
-                speech.mirrorAudio = learning.settings.mirrorAudio
                 speech.phoneMic = learning.settings.phoneMic
                 speech.headsetMicAlways = learning.settings.headsetMicAlways
                 speech.bluetoothInputAddress = learning.settings.bluetoothInputAddress
@@ -682,6 +706,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        com.hdlee73.englishstudy.study.DailyStudy.flush(this)
         learningVm.pauseForBackground()
         speech.stop()
         roleplayVm.stop()

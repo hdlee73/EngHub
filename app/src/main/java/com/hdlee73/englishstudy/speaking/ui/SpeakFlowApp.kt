@@ -649,12 +649,6 @@ private fun SettingsSheet(current: LearningSettings, bluetoothDevices: List<Blue
                 }
                 Text("제한시간 20초 · 정답일 때만 알림음", color = Color.Gray, fontSize = 12.sp)
                 Spacer(Modifier.height(18.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("scrcpy PC 미러링 오디오", Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                    Switch(checked = draft.mirrorAudio, onCheckedChange = { draft = draft.copy(mirrorAudio = it) })
-                }
-                Text("미러링 중 미디어 음량을 유지합니다. PC에서 scrcpy --audio-dup 으로 실행하면 휴대전화·PC에서 함께 들을 수 있습니다. 인식 서비스의 시작음이 들릴 수 있습니다.", color = Color.Gray, fontSize = 12.sp)
-                Spacer(Modifier.height(18.dp))
                 OutlinedButton(onClick = onStatistics, modifier = Modifier.fillMaxWidth()) { Text("학습량 · 학습시간 통계") }
                 OutlinedButton(onClick = { aboutOpen = true }, modifier = Modifier.fillMaxWidth()) { Text("앱 정보 · 업데이트") }
                 Spacer(Modifier.height(12.dp))

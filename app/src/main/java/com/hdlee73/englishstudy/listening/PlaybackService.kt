@@ -442,6 +442,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        com.hdlee73.englishstudy.study.DailyStudy.flush(this)
         if (::player.isInitialized) {
             PlaybackLog.write(this, "service destroyed playWhenReady=${player.playWhenReady} pos=${player.currentPosition} state=${player.playbackState}")
         }
@@ -1098,14 +1099,28 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun startTicker() {
+        studyCountedAt = 0L
         if (tickerRunning) return
         tickerRunning = true
         handler.post(ticker)
     }
 
+    private var studyCountedAt = 0L
+    private var studyCarryMs = 0L
+
     private fun tick() {
         val position = player.currentPosition
         lastPositionMs = position
+        // Daily study check: time actually spent playing counts toward the day.
+        val clock = SystemClock.elapsedRealtime()
+        if (studyCountedAt > 0 && player.isPlaying) {
+            studyCarryMs += (clock - studyCountedAt).coerceIn(0L, 1_000L)
+            if (studyCarryMs >= 1_000L) {
+                com.hdlee73.englishstudy.study.DailyStudy.add(this, com.hdlee73.englishstudy.study.StudyArea.LISTENING, studyCarryMs / 1_000L)
+                studyCarryMs %= 1_000L
+            }
+        }
+        studyCountedAt = clock
         if (abStartMs >= 0 && abEndMs > abStartMs) {
             if (abExhausted) {
                 if (position < abStartMs) resetAbLoop()
