@@ -477,6 +477,15 @@ class ListeningController(
                 else -> toast("재생목록의 마지막 곡입니다.")
             }
         }
+        listOf(R.id.skipBack10 to -10, R.id.skipBack5 to -5, R.id.skipBack2 to -2, R.id.skipFwd2 to 2, R.id.skipFwd5 to 5, R.id.skipFwd10 to 10).forEach { (id, sec) ->
+            root.findViewById<View>(id).setOnClickListener {
+                val player = playbackService?.player ?: return@setOnClickListener
+                if (player.mediaItemCount == 0) { toast("먼저 오디오 파일을 추가해 주세요."); return@setOnClickListener }
+                val known = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+                val target = (player.currentPosition + sec * 1000L).coerceAtLeast(0L)
+                player.seekTo(if (known != null) target.coerceAtMost(known) else target)
+            }
+        }
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) showTimes(progress.toLong(), bar?.max?.toLong() ?: 0L)
@@ -491,6 +500,32 @@ class ListeningController(
                 if (bar != null) playbackService?.player?.seekTo(bar.progress.toLong())
             }
         })
+    }
+
+    private var measuredUri: Uri? = null
+    private var measuredMs: Long? = null
+    private var measuring = false
+
+    /** Length of [uri] read from the file itself (cached for the current track); null while it is still being measured or cannot be read. */
+    private fun measuredDuration(uri: Uri?): Long? {
+        if (uri == null) return null
+        if (uri == measuredUri) return measuredMs
+        if (measuring) return null
+        measuring = true
+        measuredUri = uri
+        measuredMs = null
+        val appCtx = ctx.applicationContext
+        Thread {
+            val ms = runCatching {
+                val r = android.media.MediaMetadataRetriever()
+                try {
+                    r.setDataSource(appCtx, uri)
+                    r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                } finally { runCatching { r.release() } }
+            }.getOrNull()?.takeIf { it > 0 }
+            root.post { if (measuredUri == uri) measuredMs = ms; measuring = false }
+        }.start()
+        return null
     }
 
     private fun showTimes(position: Long, duration: Long) {
@@ -848,8 +883,11 @@ class ListeningController(
             repeatButton.contentDescription = repeatLabel(svc)
         }
 
-        val duration = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L
         val position = player.currentPosition.coerceAtLeast(0L)
+        // MP3s without a length header report no duration: measure the file once and use that for the bar and the times.
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+            ?: measuredDuration(player.currentMediaItem?.localConfiguration?.uri)
+            ?: position
         if (!dragging) {
             seekBar.max = duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
             seekBar.progress = position.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
