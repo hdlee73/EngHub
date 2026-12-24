@@ -60,3 +60,6 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
 -dontwarn org.slf4j.**
+
+# --- Kotlin function objects called from native code (sherpa-onnx callbacks) ---
+-keep class kotlin.jvm.functions.** { *; }
