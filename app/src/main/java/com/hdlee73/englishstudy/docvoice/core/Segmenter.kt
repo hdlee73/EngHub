@@ -40,11 +40,15 @@ object Segmenter {
 
     fun hasHangul(text: String) = HANGUL.containsMatchIn(text)
 
-    private val SOUND_TAG = Regex("""\[[^\]]{0,40}]|\([^)]{0,40}\)|♪[^♪]*♪?|♪""")
+    // Only bracketed sound labels such as "[Music]" or "(applause)" are removed; ordinary parenthesised speech stays.
+    private val SOUND_WORDS = "music|applause|laughter|laughs|laughing|silence|noise|inaudible|blank_audio|sighs|coughs|cheering|clapping|singing|crosstalk|speaking [a-z]+|foreign|sound|beep|bell|static|humming|whistling|no audio|audio|video"
+    private val SOUND_TAG = Regex("""(?i)\[(?:[^\]]{0,40})]|\((?:$SOUND_WORDS)[^)]{0,30}\)|♪[^♪]*♪?|♪""")
     private val LOOP = Regex("""(?i)\b([\w']+(?:\s+[\w']+){0,3}?)(?:[,.!?\s]+\1\b){3,}""")
     private val NOISE_PHRASES = setOf(
-        "thank you", "thanks", "thank you for watching", "thanks for watching", "please subscribe", "subscribe", "you", "bye", "bye bye", "the end",
+        "thank you for watching", "thanks for watching", "please subscribe", "subscribe", "you", "the end",
     )
+    // Real short replies ("Thank you.") are kept unless the piece is extremely short, where the model mostly invents them.
+    private val SHORT_NOISE = setOf("thank you", "thanks", "bye", "bye bye")
 
     /**
      * Cleans one recognized piece: removes "[Music]" / "(applause)" tags and music notes, collapses a phrase the model got stuck repeating,
@@ -57,6 +61,7 @@ object Segmenter {
         if (t.isEmpty()) return null
         val key = t.lowercase(Locale.ROOT).replace(Regex("[^a-z ]"), "").trim()
         if (durationSec < 2.5 && key in NOISE_PHRASES) return null
+        if (durationSec < 0.7 && key in SHORT_NOISE) return null
         return t
     }
 

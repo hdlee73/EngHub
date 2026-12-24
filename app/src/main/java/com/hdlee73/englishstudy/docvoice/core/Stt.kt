@@ -216,10 +216,10 @@ object Stt {
         config = VadModelConfig(
             sileroVadModelConfig = SileroVadModelConfig(
                 model = store.vadFile.path,
-                threshold = 0.45f,
+                threshold = 0.35f,
                 // Longer pauses only: shorter pieces gave the recognizer too little context and cut sentences in two.
                 minSilenceDuration = 0.65f,
-                minSpeechDuration = 0.25f,
+                minSpeechDuration = 0.12f,
                 windowSize = 512,
                 maxSpeechDuration = 28f,
             ),
@@ -244,7 +244,21 @@ object Stt {
         try {
             stream.acceptWaveform(samples, sr)
             recognizer.decode(stream)
-            val text = Segmenter.cleanAsr(recognizer.getResult(stream).text, dur) ?: return null
+            var text = Segmenter.cleanAsr(recognizer.getResult(stream).text, dur)
+            // Whisper sometimes returns nothing (or one word) for a clearly long piece of speech: read it once more with some silence on both sides.
+            if (dur >= 2.0 && (text == null || Segmenter.englishWordCount(text) < dur * 0.6)) {
+                val retry = recognizer.createStream()
+                try {
+                    val pad = FloatArray(sr / 2)
+                    retry.acceptWaveform(pad + samples + pad, sr)
+                    recognizer.decode(retry)
+                    val t2 = Segmenter.cleanAsr(recognizer.getResult(retry).text, dur)
+                    if (t2 != null && (text == null || t2.length > text.length)) text = t2
+                } finally {
+                    retry.release()
+                }
+            }
+            if (text == null) return null
             if (Segmenter.englishWordCount(text) + (if (Segmenter.hasHangul(text)) 1 else 0) == 0) return null
             return Segment(start, start + dur, text)
         } finally {
