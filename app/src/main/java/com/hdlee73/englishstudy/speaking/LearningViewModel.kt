@@ -33,7 +33,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 class LearningViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
-        const val SUCCESS_RESULT_DISPLAY_MILLIS = 3_000L
+        const val SUCCESS_RESULT_DISPLAY_MILLIS = 1_500L
     }
     private val prefs = application.getSharedPreferences("learning", 0)
     private val favoritePrefs = application.getSharedPreferences("favorite_sentences", 0)

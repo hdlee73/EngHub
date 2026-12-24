@@ -141,10 +141,15 @@ class OnDeviceStt(context: Context) {
         synchronized(lock) { pcm = samples.copyOf(count) }
         Thread {
             background()
-            val text = try { recognize(pcm) } catch (_: Throwable) { null }
+            val text = try { recognize(pcm, remember = true) } catch (_: Throwable) { null }
             post(Runnable { if (mine == session) onResult(text) })
         }.start()
     }
+
+    /** The newest live reading (made while the learner was still talking) and how many samples it covered. */
+    private var peekText: String? = null
+    private var peekSamples = 0
+    private var peekSession = -1
 
     /** Throws the recording away. */
     fun cancel() {
@@ -174,7 +179,13 @@ class OnDeviceStt(context: Context) {
         Thread {
             background()
             val text: String? = try {
-                recognize(pcm)
+                // The live reading may already cover everything that was said (the end of a recording is only the quiet that
+                // ended it): then its text is the answer, and the whole recording need not be recognized a second time.
+                // Waiting for the lock lets a live reading that is still running finish first.
+                val reuse = synchronized(decodeLock) {
+                    if (peekSession == mine && peekText != null && pcm.size - peekSamples <= REUSE_SAMPLES) peekText else null
+                }
+                reuse ?: recognize(pcm)
             } catch (_: Throwable) {
                 null
             }
@@ -182,7 +193,7 @@ class OnDeviceStt(context: Context) {
         }.start()
     }
 
-    private fun recognize(pcm: FloatArray): String {
+    private fun recognize(pcm: FloatArray, remember: Boolean = false): String {
         if (pcm.size < SAMPLE_RATE / 4) return ""
         val peak = pcm.maxOf { abs(it) }
         // Nothing but room noise: Whisper would invent a phrase over it.
@@ -190,7 +201,10 @@ class OnDeviceStt(context: Context) {
         if (peak < 0.005f) return ""
         val t0 = System.currentTimeMillis()
         val prepared = prepare(pcm)
-        val text = synchronized(decodeLock) { decode(prepared) }
+        val mine = session
+        val text = synchronized(decodeLock) {
+            decode(prepared).also { if (remember) { peekText = it; peekSamples = pcm.size; peekSession = mine } }
+        }
         // Kept for the 음성 인식 card: how long the last recognition took per second of speech (shows whether the chosen model is fast enough).
         val ms = System.currentTimeMillis() - t0
         prefs.edit().putLong("rpSttLastMs", ms).putInt("rpSttLastAudioMs", (pcm.size * 1000L / SAMPLE_RATE).toInt()).apply()
@@ -252,6 +266,8 @@ class OnDeviceStt(context: Context) {
     private companion object {
         const val SAMPLE_RATE = 16_000
         const val MAX_SECONDS = 60
+        /** A live reading that is at most this much (0.5 s) shorter than the final recording counts as the final reading. */
+        const val REUSE_SAMPLES = SAMPLE_RATE / 2
         /** Whisper takes at most 30 seconds at a time. */
         const val CHUNK = 28 * SAMPLE_RATE
     }
