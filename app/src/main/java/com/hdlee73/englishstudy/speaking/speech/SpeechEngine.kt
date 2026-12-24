@@ -791,7 +791,7 @@ class SpeechEngine(
     fun destroy() { stopDevice(); deviceSttInstance?.release(); cancelPendingChime(); outputWarmer.stop(); soundPool.release(); recognitionGeneration++; closeOutdoorInput(); currentPromptId = null; pendingPrompt = null; cancelPendingSpeak(); cancelPendingListen(); acceptingRecognitionResults = false; recognitionStarting = false; recognizer?.destroy(); restoreRecognitionAudio(); restoreAudioRoute(); NeuralTts.stop(); tts.shutdown() }
 
     private companion object {
-        const val DEVICE_QUIET_MS = 900
+        const val DEVICE_QUIET_MS = 800
         const val DEVICE_PEEK_MS = 300L
         const val DEVICE_PEEK_NEW_SAMPLES = 16_000 * 3 / 10
         const val OUTPUT_WARM_MILLIS = 350L
