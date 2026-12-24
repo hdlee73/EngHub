@@ -649,6 +649,8 @@ private fun SettingsSheet(current: LearningSettings, bluetoothDevices: List<Blue
                 }
                 Text("제한시간 20초 · 정답일 때만 알림음", color = Color.Gray, fontSize = 12.sp)
                 Spacer(Modifier.height(18.dp))
+                com.hdlee73.englishstudy.ui.NeuralVoiceContent()
+                Spacer(Modifier.height(18.dp))
                 OutlinedButton(onClick = onStatistics, modifier = Modifier.fillMaxWidth()) { Text("학습량 · 학습시간 통계") }
                 OutlinedButton(onClick = { aboutOpen = true }, modifier = Modifier.fillMaxWidth()) { Text("앱 정보 · 업데이트") }
                 Spacer(Modifier.height(12.dp))

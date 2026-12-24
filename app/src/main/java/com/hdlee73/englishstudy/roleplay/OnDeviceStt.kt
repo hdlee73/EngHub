@@ -74,7 +74,7 @@ class OnDeviceStt(context: Context) {
         val min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (min <= 0) return false
         val record = try {
-            AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, min * 4)
+            AudioRecord(if (preferred != null) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, min * 4)
         } catch (_: Exception) { return false }
         if (record.state != AudioRecord.STATE_INITIALIZED) { record.release(); return false }
         if (preferred != null) runCatching { record.setPreferredDevice(preferred) }
@@ -125,7 +125,7 @@ class OnDeviceStt(context: Context) {
         for (i in 0 until n) { val v = buffer[i] / 32768.0; sum += v * v }
         val rms = Math.sqrt(sum / n).toFloat()
         noiseFloor = minOf(noiseFloor, maxOf(rms, 0.003f))
-        if (rms > maxOf(0.02f, noiseFloor * 4f)) { heardVoice = true; silentMs = 0 }
+        if (rms > maxOf(0.008f, noiseFloor * 4f)) { heardVoice = true; silentMs = 0 }
         else silentMs += n * 1000 / SAMPLE_RATE
     }
 
@@ -186,7 +186,8 @@ class OnDeviceStt(context: Context) {
         if (pcm.size < SAMPLE_RATE / 4) return ""
         val peak = pcm.maxOf { abs(it) }
         // Nothing but room noise: Whisper would invent a phrase over it.
-        if (peak < 0.02f) return ""
+        // (A Bluetooth headset delivers a much quieter signal than the phone's own microphone, so the limit is low.)
+        if (peak < 0.005f) return ""
         val t0 = System.currentTimeMillis()
         val prepared = prepare(pcm)
         val text = synchronized(decodeLock) { decode(prepared) }
@@ -212,7 +213,7 @@ class OnDeviceStt(context: Context) {
         }
         val sorted = rms.sortedArray()
         val floor = sorted[frames / 10]
-        val threshold = maxOf(0.008f, floor * 3f, sorted[frames - 1] * 0.06f)
+        val threshold = maxOf(0.003f, floor * 3f, sorted[frames - 1] * 0.06f)
         var first = rms.indexOfFirst { it > threshold }
         var last = rms.indexOfLast { it > threshold }
         if (first < 0) return pcm
@@ -222,7 +223,7 @@ class OnDeviceStt(context: Context) {
         var out = pcm.copyOfRange(first * frame, minOf(pcm.size, (last + 1) * frame))
         val peak = out.maxOf { abs(it) }
         if (peak in 0.001f..0.5f) {
-            val gain = minOf(0.9f / peak, 8f)
+            val gain = minOf(0.9f / peak, 24f)
             out = FloatArray(out.size) { out[it] * gain }
         }
         return out

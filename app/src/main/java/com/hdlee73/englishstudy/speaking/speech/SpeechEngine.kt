@@ -20,6 +20,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.os.SystemClock
 import android.speech.tts.Voice
+import com.hdlee73.englishstudy.tts.NeuralTts
 import androidx.core.content.ContextCompat
 import com.hdlee73.englishstudy.R
 import com.hdlee73.englishstudy.speaking.model.BluetoothChoice
@@ -95,6 +96,9 @@ class SpeechEngine(
     private var pendingChime: Runnable? = null
     private var chimeToken = 0L
     private lateinit var tts: TextToSpeech
+    private lateinit var promptListener: UtteranceProgressListener
+    /** Set when the natural voice failed once: the rest of the session uses the system voice. */
+    private var neuralFailed = false
     private var recognizer = if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
 
     init {
@@ -120,7 +124,7 @@ class SpeechEngine(
                 mainHandler.post { onUnavailable("음성 합성 엔진을 준비하지 못했습니다.") }
             }
         }
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+        promptListener = object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) { if (utteranceId != null && utteranceId == currentPromptId) promptStarted = true }
             override fun onDone(utteranceId: String?) {
                 // Bluetooth media playback can finish at the TTS engine slightly before
@@ -136,7 +140,9 @@ class SpeechEngine(
             @Deprecated("Deprecated in Java") override fun onError(utteranceId: String?) {
                 mainHandler.post { if (utteranceId != null && utteranceId == currentPromptId) onUnavailable("예문 음성을 재생하지 못했습니다. 휴대전화의 미디어 음량과 TTS 설정을 확인해 주세요.") }
             }
-        })
+        }
+        tts.setOnUtteranceProgressListener(promptListener)
+        NeuralTts.warmUp(appContext)
     }
 
     private fun listener(generation: Long) = object : RecognitionListener {
@@ -252,6 +258,23 @@ class SpeechEngine(
         val locale = if (prompt.korean) Locale.KOREA else when (prompt.accent) {
             VoiceAccent.US -> Locale.US
             VoiceAccent.UK -> Locale.UK
+        }
+        // The natural on-device voice (English only) when it is installed; the system voice below is the spare.
+        if (!prompt.korean && !neuralFailed && NeuralTts.ready(appContext)) {
+            val nid = "prompt-${++promptVersion}"
+            currentPromptId = nid
+            promptStarted = false
+            val spoke = NeuralTts.speak(appContext, naturalizeForSpeech(prompt.text, false),
+                if (prompt.accent == VoiceAccent.UK) NeuralTts.SPEAKER_UK else NeuralTts.SPEAKER_US, 0.92f, nid, true,
+                object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = promptListener.onStart(utteranceId)
+                    override fun onDone(utteranceId: String?) = promptListener.onDone(utteranceId)
+                    @Deprecated("Required by platform listener")
+                    override fun onError(utteranceId: String?) {
+                        mainHandler.post { if (utteranceId == currentPromptId) { neuralFailed = true; speakNow(prompt, attempt) } }
+                    }
+                })
+            if (spoke) return
         }
         val key = locale.toLanguageTag()
         if (appliedVoiceKey != key) {
@@ -764,8 +787,8 @@ class SpeechEngine(
 
     fun stop() { stopActivity(); cancelPendingChime(); outputWarmer.stop() }
 
-    private fun stopActivity() { stopDevice(); recognitionGeneration++; closeOutdoorInput(); currentPromptId = null; pendingPrompt = null; cancelPendingSpeak(); cancelPendingListen(); acceptingRecognitionResults = false; recognitionStarting = false; recognizer?.cancel(); restoreRecognitionAudio(); restoreAudioRoute(); tts.stop() }
-    fun destroy() { stopDevice(); deviceSttInstance?.release(); cancelPendingChime(); outputWarmer.stop(); soundPool.release(); recognitionGeneration++; closeOutdoorInput(); currentPromptId = null; pendingPrompt = null; cancelPendingSpeak(); cancelPendingListen(); acceptingRecognitionResults = false; recognitionStarting = false; recognizer?.destroy(); restoreRecognitionAudio(); restoreAudioRoute(); tts.shutdown() }
+    private fun stopActivity() { stopDevice(); recognitionGeneration++; closeOutdoorInput(); currentPromptId = null; pendingPrompt = null; cancelPendingSpeak(); cancelPendingListen(); acceptingRecognitionResults = false; recognitionStarting = false; recognizer?.cancel(); restoreRecognitionAudio(); restoreAudioRoute(); NeuralTts.stop(); tts.stop() }
+    fun destroy() { stopDevice(); deviceSttInstance?.release(); cancelPendingChime(); outputWarmer.stop(); soundPool.release(); recognitionGeneration++; closeOutdoorInput(); currentPromptId = null; pendingPrompt = null; cancelPendingSpeak(); cancelPendingListen(); acceptingRecognitionResults = false; recognitionStarting = false; recognizer?.destroy(); restoreRecognitionAudio(); restoreAudioRoute(); NeuralTts.stop(); tts.shutdown() }
 
     private companion object {
         const val DEVICE_QUIET_MS = 900

@@ -122,6 +122,7 @@ private fun ThemeList(state: RoleplayUiState, onStart: (RoleplayTheme) -> Unit, 
             if (busy) CircularProgressIndicator(Modifier.padding(top = 8.dp).size(22.dp), strokeWidth = 2.dp)
         }
         item { SttCard(state, onPickStt, onDeviceStt) }
+        item { Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White).padding(14.dp)) { NeuralVoiceContent() } }
         // 프리토킹 first, then the scenes by group.
         item { ThemeCard(RoleplayThemes.FREE, highlighted = true, needsAi = false, onStart) }
         var lastGroup = ""
