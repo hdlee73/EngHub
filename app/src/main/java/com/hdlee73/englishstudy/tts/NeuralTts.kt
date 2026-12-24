@@ -30,6 +30,8 @@ object NeuralTts {
     private const val DIR = "tts-kokoro"
     private const val PREFS = "settings"
     private const val PREF_ON = "neuralTtsOn"
+    private const val PREF_BUSY = "neuralTtsBusy"
+    private val inFlight = AtomicInteger()
 
     /** Speaker numbers of kokoro-en-v0_19: 1 = af_bella (US woman), 5 = am_adam (US man), 7 = bf_emma (UK woman), 9 = bm_george (UK man). */
     const val SPEAKER_US = 1
@@ -61,7 +63,16 @@ object NeuralTts {
     }
 
     /** True when the natural voice can be used right now. */
-    fun ready(context: Context): Boolean = enabled(context) && installed(context)
+    fun ready(context: Context): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // The flag is raised while the model is working and lowered afterwards. Found raised in a fresh process, the app was killed
+        // inside the native code last time: switch the natural voice off so it cannot crash the app again and again.
+        if (prefs.getBoolean(PREF_BUSY, false) && inFlight.get() == 0) {
+            prefs.edit().putBoolean(PREF_BUSY, false).putBoolean(PREF_ON, false).commit()
+            lastError = "자연스러운 음성이 앱을 멈추게 해서 껐어요. 기기 기본 음성으로 읽어요."
+        }
+        return enabled(context) && installed(context)
+    }
 
     /** Downloads and unpacks the voice model in the background (once). Safe to call repeatedly. */
     fun download(context: Context) {
@@ -141,7 +152,12 @@ object NeuralTts {
     fun warmUp(context: Context) {
         if (!ready(context)) return
         val app = context.applicationContext
-        worker.execute { load(app) }
+        worker.execute {
+            val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            inFlight.incrementAndGet()
+            prefs.edit().putBoolean(PREF_BUSY, true).commit()
+            try { load(app) } finally { prefs.edit().putBoolean(PREF_BUSY, false).apply(); inFlight.decrementAndGet() }
+        }
     }
 
     /** Stops what is being read and drops everything queued. */
@@ -162,8 +178,11 @@ object NeuralTts {
         worker.execute {
             if (mine != token.get()) return@execute
             listener.onStart(id)
+            val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            inFlight.incrementAndGet()
+            prefs.edit().putBoolean(PREF_BUSY, true).commit()
             val tts = load(app)
-            if (tts == null) { notifyError(listener, id); return@execute }
+            if (tts == null) { prefs.edit().putBoolean(PREF_BUSY, false).apply(); inFlight.decrementAndGet(); notifyError(listener, id); return@execute }
             var out: AudioTrack? = null
             var written = 0L
             try {
@@ -178,18 +197,20 @@ object NeuralTts {
                 out = t
                 track = t
                 t.play()
-                tts.generateWithCallback(text, speaker, speed) { samples ->
-                    if (mine != token.get()) 0
-                    else {
-                        var off = 0
-                        while (off < samples.size && mine == token.get()) {
-                            val n = t.write(samples, off, samples.size - off, AudioTrack.WRITE_BLOCKING)
-                            if (n <= 0) break
-                            off += n
-                        }
-                        written += samples.size
-                        if (mine == token.get()) 1 else 0
+                // Sentence by sentence (the first one starts playing while the next is being made). The callback variant of the
+                // library is not used: it calls back into a Kotlin function object by name, which the release build's code shrinker
+                // may have renamed, and a failed lookup in native code kills the whole app.
+                for (sentence in text.split(Regex("(?<=[.!?])\\s+")).map { it.trim() }.filter { it.any(Char::isLetterOrDigit) }) {
+                    if (mine != token.get()) break
+                    val audio = tts.generate(sentence, speaker, speed)
+                    val samples = audio.samples
+                    var off = 0
+                    while (off < samples.size && mine == token.get()) {
+                        val n = t.write(samples, off, samples.size - off, AudioTrack.WRITE_BLOCKING)
+                        if (n <= 0) break
+                        off += n
                     }
+                    written += samples.size
                 }
                 if (mine == token.get()) {
                     // Let the last samples play out before reporting the end.
@@ -200,6 +221,8 @@ object NeuralTts {
             } catch (e: Throwable) {
                 if (mine == token.get()) notifyError(listener, id)
             } finally {
+                prefs.edit().putBoolean(PREF_BUSY, false).apply()
+                inFlight.decrementAndGet()
                 runCatching { out?.stop() }
                 runCatching { out?.release() }
                 if (track === out) track = null
