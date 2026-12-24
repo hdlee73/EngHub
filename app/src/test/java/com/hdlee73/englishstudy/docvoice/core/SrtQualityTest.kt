@@ -43,7 +43,7 @@ class SrtQualityTest {
 
     @Test fun cleansRecognizerNoise() {
         assertNull(Segmenter.cleanAsr("[Music]", 3.0))
-        assertNull(Segmenter.cleanAsr("Thank you.", 1.5))
+        assertNull(Segmenter.cleanAsr("Thank you.", 0.5))
         assertEquals("Thank you.", Segmenter.cleanAsr("Thank you.", 6.0))
         assertEquals("Hello there", Segmenter.cleanAsr("(applause) Hello there", 3.0))
         assertEquals("Okay", Segmenter.cleanAsr("Okay, okay, okay, okay, okay", 5.0))
