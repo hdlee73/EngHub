@@ -51,7 +51,7 @@ class HeadsetMic(context: Context) {
                 val dev = pick(audio.availableCommunicationDevices) ?: return 0L
                 if (active?.id == dev.id) return 0L
                 audio.mode = AudioManager.MODE_IN_COMMUNICATION
-                if (audio.setCommunicationDevice(dev)) { active = dev; 800L } else { audio.mode = AudioManager.MODE_NORMAL; 0L }
+                if (audio.setCommunicationDevice(dev)) { active = dev; 1_300L } else { audio.mode = AudioManager.MODE_NORMAL; 0L }
             } else {
                 val dev = pick(audio.getDevices(AudioManager.GET_DEVICES_INPUTS).toList()) ?: return 0L
                 if (active != null) return 0L
@@ -59,7 +59,7 @@ class HeadsetMic(context: Context) {
                 audio.startBluetoothSco()
                 audio.isBluetoothScoOn = true
                 active = dev
-                1_000L
+                1_500L
             }
         }.getOrDefault(0L)
     }

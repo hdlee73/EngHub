@@ -12,6 +12,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.hdlee73.englishstudy.tts.NeuralTts
 import java.util.Locale
 
 /**
@@ -34,6 +35,22 @@ class RoleplayVoice(
     private val main = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var listener: UtteranceProgressListener? = null
+    /** Reads one sentence with the natural on-device voice when it is installed (falls back to the system voice on any problem). */
+    private fun say(text: String, queue: Boolean, id: String) {
+        val l = listener
+        if (l != null && NeuralTts.speak(app, text, NeuralTts.SPEAKER_US, 1.0f, id, !queue, object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) = l.onStart(utteranceId)
+                override fun onDone(utteranceId: String?) = l.onDone(utteranceId)
+                @Deprecated("Required by platform listener")
+                override fun onError(utteranceId: String?) {
+                    // The natural voice failed: read this sentence with the system voice instead.
+                    main.post { tts?.speak(text, if (queue) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, id) }
+                }
+            })) return
+        tts?.speak(text, if (queue) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, id)
+    }
+    private fun stopSpeech() { NeuralTts.stop(); tts?.stop() }
     private var pending: Pair<String, Boolean>? = null
     /** Bumped whenever something new starts or everything stops, so callbacks of an older run are ignored. */
     private var generation = 0
@@ -75,7 +92,7 @@ class RoleplayVoice(
             return
         }
         engine.setSpeechRate(0.95f)
-        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+        listener = object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
             override fun onDone(utteranceId: String?) {
                 streamPartId(utteranceId)?.let { g -> main.post { onStreamPartSpoken(g) }; return }
@@ -85,8 +102,10 @@ class RoleplayVoice(
             @Deprecated("Required by platform listener")
             override fun onError(utteranceId: String?) = spokenWithError(utteranceId)
             override fun onError(utteranceId: String?, errorCode: Int) = spokenWithError(utteranceId)
-        })
+        }
+        engine.setOnUtteranceProgressListener(listener)
         ttsReady = true
+        NeuralTts.warmUp(app)
         pending?.let { (text, listenAfter) -> pending = null; speak(text, listenAfter) }
         if (streamPending.isNotEmpty()) { val parts = streamPending; streamPending = ArrayList(); parts.forEach { speakPart(it) } }
     }
@@ -144,7 +163,7 @@ class RoleplayVoice(
         streamParts = 0
         streamEnded = false
         streamPending = ArrayList()
-        tts?.stop()
+        stopSpeech()
         onState(State.SPEAKING)
     }
 
@@ -152,7 +171,7 @@ class RoleplayVoice(
         if (streamGen != generation) return
         if (!ttsReady) { streamPending.add(text); return }
         streamQueued++
-        tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "rps-$streamGen-${streamParts++}")
+        say(text, true, "rps-$streamGen-${streamParts++}")
     }
 
     /** No more sentences are coming; the microphone opens once the last one has been read (unless [listenAfter] is false). */
@@ -179,12 +198,12 @@ class RoleplayVoice(
         val g = ++generation
         onState(State.SPEAKING)
         if (!ttsReady) { pending = text to listenAfter; return }
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "rp-$g-${if (listenAfter) 1 else 0}")
+        say(text, false, "rp-$g-${if (listenAfter) 1 else 0}")
     }
 
     /** Opens the microphone now (also skips the rest of the partner's line). */
     fun startListening() {
-        tts?.stop()
+        stopSpeech()
         pending = null
         generation++
         said.setLength(0)
@@ -259,7 +278,7 @@ class RoleplayVoice(
         streamGen = -1
         stt.cancel()
         deviceMode = false
-        tts?.stop()
+        stopSpeech()
         cancelRecognizer()
         listening = false
         onState(State.IDLE)
