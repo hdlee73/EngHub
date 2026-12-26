@@ -39,7 +39,7 @@ class RoleplayVoice(
     /** Reads one sentence with the natural on-device voice when it is installed (falls back to the system voice on any problem). */
     private fun say(text: String, queue: Boolean, id: String) {
         val l = listener
-        if (l != null && NeuralTts.speak(app, text, NeuralTts.SPEAKER_US, 1.0f, id, !queue, object : UtteranceProgressListener() {
+        if (l != null && NeuralTts.speak(app, text, NeuralTts.usSpeaker(app), 1.0f, id, !queue, object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = l.onStart(utteranceId)
                 override fun onDone(utteranceId: String?) = l.onDone(utteranceId)
                 @Deprecated("Required by platform listener")

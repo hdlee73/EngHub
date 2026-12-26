@@ -35,6 +35,24 @@ object NeuralTts {
 
     /** Speaker numbers of kokoro-en-v0_19: 1 = af_bella (US woman), 5 = am_adam (US man), 7 = bf_emma (UK woman), 9 = bm_george (UK man). */
     const val SPEAKER_US = 1
+
+    /** US voices offered in the settings: af_bella, af_sarah, af_nicole (women) and am_adam (man). */
+    val US_VOICES = listOf("여성 1" to 1, "여성 2" to 3, "여성 3" to 2, "남성" to 5)
+
+    fun usSpeaker(context: Context): Int =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("neuralTtsUs", SPEAKER_US)
+
+    fun setUsSpeaker(context: Context, speaker: Int) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("neuralTtsUs", speaker).apply()
+    }
+
+    /** Plain text for the voice: curly quotes, dashes, ellipses and markup characters make the phoneme conversion stumble. */
+    internal fun clean(text: String): String = text
+        .replace('\u2019', '\'').replace('\u2018', '\'').replace('\u201C', '"').replace('\u201D', '"')
+        .replace("\u2026", ", ").replace(Regex("\\s*[\u2013\u2014]\\s*"), ", ")
+        .replace(Regex("_{2,}"), ", ")
+        .replace(Regex("[()\\[\\]{}<>*#/\\\\|~^`]"), " ")
+        .replace(Regex("\\s+"), " ").trim()
     const val SPEAKER_UK = 7
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "neural-tts").also { it.priority = Thread.NORM_PRIORITY + 1 } }
@@ -204,10 +222,14 @@ object NeuralTts {
                 // Sentence by sentence (the first one starts playing while the next is being made). The callback variant of the
                 // library is not used: it calls back into a Kotlin function object by name, which the release build's code shrinker
                 // may have renamed, and a failed lookup in native code kills the whole app.
-                for (sentence in text.split(Regex("(?<=[.!?])\\s+")).map { it.trim() }.filter { it.any(Char::isLetterOrDigit) }) {
+                for (sentence in clean(text).split(Regex("(?<=[.!?])\\s+")).map { it.trim() }.filter { it.any(Char::isLetterOrDigit) }) {
                     if (mine != token.get()) break
                     val audio = tts.generate(sentence, speaker, speed)
                     val samples = audio.samples
+                    // Never hand the speaker anything beyond full scale (that is heard as crackling); a quiet voice is left as it is.
+                    var peak = 0f
+                    for (v in samples) { val a = if (v < 0) -v else v; if (a > peak) peak = a }
+                    if (peak > 0.95f) { val g = 0.95f / peak; for (i in samples.indices) samples[i] *= g }
                     var off = 0
                     while (off < samples.size && mine == token.get()) {
                         val n = t.write(samples, off, samples.size - off, AudioTrack.WRITE_BLOCKING)
