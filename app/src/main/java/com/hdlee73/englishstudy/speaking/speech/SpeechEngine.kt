@@ -228,7 +228,7 @@ class SpeechEngine(
             val waited = SystemClock.elapsedRealtime() - startedAt
             val routeReady = !wasInCallMode ||
                 if (Build.VERSION.SDK_INT >= 33) waited >= 150L && mediaRouteReady() else waited >= 500L
-            val warm = !outputWarmer.isRunning || outputWarmer.warmMillis() >= OUTPUT_WARM_MILLIS
+            val warm = !outputWarmer.isRunning || outputWarmer.warmMillis() >= (if (onBluetoothOutput()) OUTPUT_WARM_BT_MILLIS else OUTPUT_WARM_MILLIS)
             if ((routeReady && warm) || waited >= 1500L) {
                 pendingSpeak = null
                 speakNow(prompt, 0)
@@ -237,6 +237,15 @@ class SpeechEngine(
         pendingSpeak = check
         mainHandler.post(check)
     }
+
+    /** True when sound for the media stream currently goes to a Bluetooth headset or speaker. */
+    private fun onBluetoothOutput(): Boolean = runCatching {
+        val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+        audioManager?.getAudioDevicesForAttributes(attributes)?.any {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        } ?: false
+    }.getOrDefault(false)
 
     private fun mediaRouteReady(): Boolean = runCatching {
         val attributes = AudioAttributes.Builder()
@@ -273,7 +282,7 @@ class SpeechEngine(
                     override fun onError(utteranceId: String?) {
                         mainHandler.post { if (utteranceId == currentPromptId) { neuralFailed = true; speakNow(prompt, attempt) } }
                     }
-                })
+                }, if (onBluetoothOutput()) 500 else 150)
             if (spoke) return
         }
         val key = locale.toLanguageTag()
@@ -737,14 +746,24 @@ class SpeechEngine(
 
     fun playSuccessSound(onFinished: () -> Unit) {
         val fresh = lastListenDevice
+        val wasInCallMode = bluetoothRouteActive || communicationRouteActive
         stopActivity()
         if (fresh) { outputWarmer.stop(); lastListenDevice = false }
-        // The warmer is usually already running from the listening phase; if not (Bluetooth),
-        // give the freshly opened path a short moment so the chime's attack is not swallowed.
-        val wait = if (outputWarmer.isRunning) (CHIME_WARM_MILLIS - outputWarmer.warmMillis()).coerceAtLeast(0L) else CHIME_WARM_MILLIS
+        // After a headset-microphone phase the phone is still switching the headset back to normal (media) playback, which can
+        // take a second: a chime played now is lost or smeared. So wait for the media route (bounded) and for a longer warm-up
+        // on Bluetooth, like the spoken sentence does.
+        val bluetooth = wasInCallMode || onBluetoothOutput()
+        val needWarm = if (bluetooth) CHIME_WARM_BT_MILLIS else CHIME_WARM_MILLIS
         outputWarmer.start()
         val token = ++chimeToken
-        val play = Runnable {
+        val startedAt = SystemClock.elapsedRealtime()
+        lateinit var play: Runnable
+        play = Runnable {
+            val waited = SystemClock.elapsedRealtime() - startedAt
+            val routeReady = !wasInCallMode ||
+                if (Build.VERSION.SDK_INT >= 33) waited >= 150L && mediaRouteReady() else waited >= 500L
+            val warm = outputWarmer.warmMillis() >= needWarm
+            if (!((routeReady && warm) || waited >= 1500L)) { mainHandler.postDelayed(play, 50L); return@Runnable }
             pendingChime = null
             startSuccessSound {
                 // A new prompt may already have taken over the warmer; leave it running then.
@@ -753,7 +772,7 @@ class SpeechEngine(
             }
         }
         pendingChime = play
-        mainHandler.postDelayed(play, wait)
+        mainHandler.postDelayed(play, 50L)
     }
 
     private fun startSuccessSound(onFinished: () -> Unit) {
@@ -795,6 +814,8 @@ class SpeechEngine(
         const val DEVICE_PEEK_MS = 300L
         const val DEVICE_PEEK_NEW_SAMPLES = 16_000 * 3 / 10
         const val OUTPUT_WARM_MILLIS = 350L
+        const val OUTPUT_WARM_BT_MILLIS = 600L
+        const val CHIME_WARM_BT_MILLIS = 500L
         const val CHIME_WARM_MILLIS = 150L
 
         /** Length of a 16-bit PCM WAV resource, read from its header. */
