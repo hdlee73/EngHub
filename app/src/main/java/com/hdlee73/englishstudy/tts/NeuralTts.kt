@@ -170,7 +170,7 @@ object NeuralTts {
      * Reads [text] aloud. With [flush] the sentence being read and the queue are dropped first. [listener] gets onStart (as soon as
      * work on it begins), then onDone, or onError when the voice could not be used (the caller then falls back to the system voice).
      */
-    fun speak(context: Context, text: String, speaker: Int, speed: Float, id: String, flush: Boolean, listener: UtteranceProgressListener): Boolean {
+    fun speak(context: Context, text: String, speaker: Int, speed: Float, id: String, flush: Boolean, listener: UtteranceProgressListener, leadSilenceMs: Int = 150): Boolean {
         if (!ready(context)) return false
         val app = context.applicationContext
         if (flush) stop()
@@ -197,6 +197,10 @@ object NeuralTts {
                 out = t
                 track = t
                 t.play()
+                // Silence first: a speaker amplifier or Bluetooth link that is still waking up (or switching back from the
+                // headset-microphone mode) swallows the first moments of sound, and this makes them silence instead of speech.
+                val lead = FloatArray((rate * leadSilenceMs / 1000).coerceAtLeast(0))
+                if (lead.isNotEmpty()) { t.write(lead, 0, lead.size, AudioTrack.WRITE_BLOCKING); written += lead.size }
                 // Sentence by sentence (the first one starts playing while the next is being made). The callback variant of the
                 // library is not used: it calls back into a Kotlin function object by name, which the release build's code shrinker
                 // may have renamed, and a failed lookup in native code kills the whole app.
