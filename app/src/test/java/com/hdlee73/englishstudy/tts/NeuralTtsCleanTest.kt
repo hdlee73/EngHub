@@ -9,6 +9,6 @@ class NeuralTtsCleanTest {
     }
 
     @Test fun dropsMarkupAndBlanks() {
-        assertEquals("She went to the , market.", NeuralTts.clean("She went to the ____ (market)."))
+        assertEquals("She went to the, market.", NeuralTts.clean("She went to the ____ (market)."))
     }
 }

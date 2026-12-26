@@ -52,7 +52,7 @@ object NeuralTts {
         .replace("\u2026", ", ").replace(Regex("\\s*[\u2013\u2014]\\s*"), ", ")
         .replace(Regex("_{2,}"), ", ")
         .replace(Regex("[()\\[\\]{}<>*#/\\\\|~^`]"), " ")
-        .replace(Regex("\\s+"), " ").trim()
+        .replace(Regex("\\s+"), " ").replace(Regex("\\s+([.,!?;:])"), "$1").trim()
     const val SPEAKER_UK = 7
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "neural-tts").also { it.priority = Thread.NORM_PRIORITY + 1 } }
