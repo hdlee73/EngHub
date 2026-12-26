@@ -53,6 +53,15 @@ fun NeuralVoiceContent(modifier: Modifier = Modifier) {
                     )
                     Switch(checked = on, onCheckedChange = { on = it; NeuralTts.setEnabled(ctx, it); if (it) NeuralTts.warmUp(ctx) })
                 }
+                if (on) {
+                    var us by remember { mutableStateOf(NeuralTts.usSpeaker(ctx)) }
+                    Text("미국식 목소리(발음이 어색하게 들리면 다른 목소리를 골라 보세요)", color = Muted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        NeuralTts.US_VOICES.forEach { (label, id) ->
+                            androidx.compose.material3.FilterChip(selected = us == id, onClick = { us = id; NeuralTts.setUsSpeaker(ctx, id) }, label = { Text(label) })
+                        }
+                    }
+                }
             }
             downloading -> {
                 Text("음성 모델을 내려받는 중… ${(progress * 100).toInt()}%", color = Muted, fontSize = 12.sp)

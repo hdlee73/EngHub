@@ -274,7 +274,7 @@ class SpeechEngine(
             currentPromptId = nid
             promptStarted = false
             val spoke = NeuralTts.speak(appContext, naturalizeForSpeech(prompt.text, false),
-                if (prompt.accent == VoiceAccent.UK) NeuralTts.SPEAKER_UK else NeuralTts.SPEAKER_US, 0.92f, nid, true,
+                if (prompt.accent == VoiceAccent.UK) NeuralTts.SPEAKER_UK else NeuralTts.usSpeaker(appContext), 0.92f, nid, true,
                 object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) = promptListener.onStart(utteranceId)
                     override fun onDone(utteranceId: String?) = promptListener.onDone(utteranceId)
