@@ -504,9 +504,13 @@ class ListeningController(
 
     private var measuredUri: Uri? = null
     private var measuredMs: Long? = null
+    private var measuredExact = false
     private var measuring = false
 
-    /** Length of [uri] read from the file itself (cached for the current track); null while it is still being measured or cannot be read. */
+    /**
+     * Length of [uri] read from the file itself (cached for the current track); null while it is still being measured or cannot be read.
+     * An MP3 frame scan is exact, so it overrides the player's own estimate (wrong for VBR files); the metadata fallback is not.
+     */
     private fun measuredDuration(uri: Uri?): Long? {
         if (uri == null) return null
         if (uri == measuredUri) return measuredMs
@@ -514,16 +518,18 @@ class ListeningController(
         measuring = true
         measuredUri = uri
         measuredMs = null
+        measuredExact = false
         val appCtx = ctx.applicationContext
         Thread {
-            val ms = runCatching {
+            val scanned = runCatching { Mp3FrameScanner.durationMs(appCtx, uri) }.getOrNull()
+            val ms = scanned ?: runCatching {
                 val r = android.media.MediaMetadataRetriever()
                 try {
                     r.setDataSource(appCtx, uri)
                     r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 } finally { runCatching { r.release() } }
             }.getOrNull()?.takeIf { it > 0 }
-            root.post { if (measuredUri == uri) measuredMs = ms; measuring = false }
+            root.post { if (measuredUri == uri) { measuredMs = ms; measuredExact = scanned != null }; measuring = false }
         }.start()
         return null
     }
@@ -885,8 +891,10 @@ class ListeningController(
 
         val position = player.currentPosition.coerceAtLeast(0L)
         // MP3s without a length header report no duration: measure the file once and use that for the bar and the times.
-        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
-            ?: measuredDuration(player.currentMediaItem?.localConfiguration?.uri)
+        val measured = measuredDuration(player.currentMediaItem?.localConfiguration?.uri)
+        val duration = (if (measuredExact) measured else null)
+            ?: player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+            ?: measured
             ?: position
         if (!dragging) {
             seekBar.max = duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
