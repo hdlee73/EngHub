@@ -13,6 +13,9 @@ import com.hdlee73.englishstudy.dictionary.MiniJson
 internal object PronunciationJudge {
     private const val MIN_LETTER_SIMILARITY = 50
 
+    /** The judgement is a small question; when the model is slower than this the answer is not worth the wait. */
+    private const val JUDGE_TIMEOUT_MS = 4_000L
+
     fun buildPrompt(expected: String, heard: String, missing: List<String>): String = buildString {
         append("A Korean adult learner read an English sentence aloud, and a speech recognizer wrote down what it heard. ")
         append("Because of the learner's accent, the recognizer sometimes writes a different, similar-sounding word.\n")
@@ -54,13 +57,26 @@ internal object PronunciationJudge {
         }.toSet()
     }
 
+    /** True when at least one missed word has a similar-looking word in [heard]. */
+    internal fun hasLookalike(expected: String, heard: String, missing: List<Int>): Boolean {
+        val words = SpeechScorer.displayWords(expected)
+        val heardWords = heard.split(Regex("\\s+")).map(::clean).filter { it.isNotEmpty() }
+        return missing.any { index ->
+            val word = clean(words.getOrElse(index) { "" })
+            word.isNotEmpty() && heardWords.any { similarity(word, it) >= MIN_LETTER_SIMILARITY }
+        }
+    }
+
     suspend fun forgive(context: Context, expected: String, heard: String, missing: List<Int>): Set<Int> {
         if (heard.isBlank() || missing.isEmpty()) return emptySet()
+        // A missed word is only forgiven when the recognized text holds something that sounds like it, so when no missed word has
+        // such a lookalike there is nothing for the language model to decide: skip it instead of waiting for it.
+        if (!hasLookalike(expected, heard, missing)) return emptySet()
         // Checks Gemini Nano the first time this is needed (and starts its one-time download).
         GenAi.initialize(context)
         if (!GenAi.canChat()) return emptySet()
         val words = SpeechScorer.displayWords(expected)
-        val raw = GenAi.generate(buildPrompt(expected, heard, missing.map { words.getOrElse(it) { "" } })) ?: return emptySet()
+        val raw = GenAi.generate(buildPrompt(expected, heard, missing.map { words.getOrElse(it) { "" } }), JUDGE_TIMEOUT_MS) ?: return emptySet()
         return parse(expected, heard, missing, raw)
     }
 }
