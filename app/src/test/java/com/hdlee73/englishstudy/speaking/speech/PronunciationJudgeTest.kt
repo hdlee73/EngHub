@@ -1,6 +1,7 @@
 package com.hdlee73.englishstudy.speaking.speech
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,5 +40,10 @@ class PronunciationJudgeTest {
     fun similarityIsHighForCloseSoundsAndLowForDifferentWords() {
         assertTrue(PronunciationJudge.similarity("ship", "sheep") >= 50)
         assertTrue(PronunciationJudge.similarity("ship", "car") < 50)
+    }
+
+    @Test fun lookalikeNeedsASimilarHeardWord() {
+        assertTrue(PronunciationJudge.hasLookalike("I saw a ship", "i saw a sheep", listOf(3)))
+        assertFalse(PronunciationJudge.hasLookalike("I saw a ship", "i saw a", listOf(3)))
     }
 }

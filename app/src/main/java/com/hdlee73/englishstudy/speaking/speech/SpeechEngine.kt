@@ -247,6 +247,11 @@ class SpeechEngine(
         } ?: false
     }.getOrDefault(false)
 
+    private fun communicationDeviceIsBluetooth(): Boolean = runCatching {
+        val type = audioManager?.communicationDevice?.type
+        type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLE_HEADSET
+    }.getOrDefault(true)
+
     private fun mediaRouteReady(): Boolean = runCatching {
         val attributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -383,9 +388,19 @@ class SpeechEngine(
         val gen = recognitionGeneration
         val routeDelay = maxOf(selectInputDevice(), 150L)
         if (bluetoothRouteActive || communicationRouteActive) outputWarmer.stop() else outputWarmer.start()
-        pendingListen = Runnable {
+        val requestedAt = SystemClock.elapsedRealtime()
+        lateinit var startListening: Runnable
+        startListening = Runnable {
             pendingListen = null
             if (gen != recognitionGeneration) return@Runnable
+            // The fixed wait for the headset microphone is only a guess: start as soon as the phone reports the headset as the
+            // active device, and wait a little longer (bounded) when it has not yet, so the start of the sentence is not lost.
+            if (bluetoothRouteActive && Build.VERSION.SDK_INT >= 31 && !communicationDeviceIsBluetooth() &&
+                SystemClock.elapsedRealtime() - requestedAt < routeDelay + 800L) {
+                pendingListen = startListening
+                mainHandler.postDelayed(startListening, 50L)
+                return@Runnable
+            }
             deviceLimit = false
             lastPeekSamples = 0
             lastListenDevice = true
@@ -428,7 +443,9 @@ class SpeechEngine(
             }
             deviceTick = tick
             mainHandler.postDelayed(tick, 200L)
-        }.also { mainHandler.postDelayed(it, routeDelay) }
+        }
+        pendingListen = startListening
+        mainHandler.postDelayed(startListening, routeDelay)
     }
 
     private fun finishDevice(gen: Long, expectedText: String) {

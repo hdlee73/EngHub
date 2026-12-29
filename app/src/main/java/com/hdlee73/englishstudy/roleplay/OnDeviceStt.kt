@@ -56,7 +56,7 @@ class OnDeviceStt(context: Context) {
                 config = OfflineRecognizerConfig(
                     modelConfig = OfflineModelConfig(
                         whisper = OfflineWhisperModelConfig(
-                            encoder = f.encoder.path, decoder = f.decoder.path, language = "", task = "transcribe", tailPaddings = 1000
+                            encoder = f.encoder.path, decoder = f.decoder.path, language = if (store.speakingActive()?.englishOnly == false) "en" else "", task = "transcribe", tailPaddings = 1000
                         ),
                         tokens = f.tokens.path,
                         numThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6),

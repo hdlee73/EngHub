@@ -38,7 +38,11 @@ enum class LiveLang(val key: String, val label: String, val archive: String, val
 enum class SpeakingModel(val key: String, val label: String, val hint: String) {
     BASE_EN("base.en", "빠름", "base.en · 약 160MB · 1~2초"),
     SMALL_EN("small.en", "정확 (폴드8 권장)", "small.en · 약 370MB · 2~5초"),
-    MEDIUM_EN("medium.en", "최고 정확 (느림)", "medium.en · 약 800MB · 6~15초")
+    MEDIUM_EN("medium.en", "아주 정확 (느림)", "medium.en · 약 800MB · 6~15초"),
+    /** Whisper large-v3-turbo: the most accurate model offered (multilingual, so it is told to listen for English). */
+    TURBO("turbo", "최고 정확 (매우 느림)", "turbo · 약 1GB · 10~25초");
+
+    val englishOnly: Boolean get() = key.endsWith(".en")
 }
 
 class ModelException(message: String) : Exception(message)
@@ -140,6 +144,7 @@ class ModelStore(context: Context) {
         SpeakingModel.BASE_EN -> File(root, "whisper-speaking-base.en").let { d -> WhisperFiles(File(d, "encoder.onnx"), File(d, "decoder.onnx"), File(d, "tokens.txt")) }
         SpeakingModel.SMALL_EN -> whisper(WhisperSize.SMALL_EN) // shared with the DocVoice tab, so it is downloaded only once
         SpeakingModel.MEDIUM_EN -> File(root, "whisper-speaking-medium.en").let { d -> WhisperFiles(File(d, "encoder.onnx"), File(d, "decoder.onnx"), File(d, "tokens.txt")) }
+        SpeakingModel.TURBO -> File(root, "whisper-speaking-turbo").let { d -> WhisperFiles(File(d, "encoder.onnx"), File(d, "decoder.onnx"), File(d, "tokens.txt")) }
     }
 
     fun speakingReady(m: SpeakingModel) = speakingFiles(m).let { it.encoder.exists() && it.decoder.exists() && it.tokens.exists() }
@@ -164,9 +169,9 @@ class ModelStore(context: Context) {
             return
         }
         val f = speakingFiles(m)
-        val name = if (m == SpeakingModel.MEDIUM_EN) "medium.en" else "base.en"
+        val name = m.key
         val repo = "$HF/sherpa-onnx-whisper-$name/resolve/main/$name"
-        val split = if (m == SpeakingModel.MEDIUM_EN) 0.35f else 0.2f
+        val split = when (m) { SpeakingModel.MEDIUM_EN -> 0.35f; SpeakingModel.TURBO -> 0.65f; else -> 0.2f }
         download("$repo-encoder.int8.onnx", f.encoder, isActive) { onProgress(it * split) }
         download("$repo-decoder.int8.onnx", f.decoder, isActive) { onProgress(split + it * (0.98f - split)) }
         download("$repo-tokens.txt", f.tokens, isActive) { onProgress(0.98f + it * 0.02f) }
