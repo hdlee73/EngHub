@@ -148,10 +148,10 @@ object GenAi {
     }
 
     /** Free-form generation (Gemini Nano Prompt API). Returns null when unavailable or on failure. */
-    suspend fun generate(prompt: String): String? = withContext(Dispatchers.IO) {
+    suspend fun generate(prompt: String, timeoutMs: Long = TIMEOUT_MS): String? = withContext(Dispatchers.IO) {
         val m = chatModel?.takeIf { chatReady } ?: return@withContext null
         runCatching {
-            withTimeoutOrNull(TIMEOUT_MS) { m.generateContent(prompt) }
+            withTimeoutOrNull(timeoutMs) { m.generateContent(prompt) }
                 ?.candidates?.firstOrNull()?.text?.trim()?.takeIf { it.isNotBlank() }
         }.getOrNull()
     }
